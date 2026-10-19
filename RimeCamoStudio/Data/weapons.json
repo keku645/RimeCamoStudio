@@ -903,5 +903,24 @@
    "weapons/taurus44/taurus44_gm_3p_mesh"
   ],
   "existingCamoIds": []
+ },
+ {
+  "customization": "Weapons/M82A3/M82_Customization",
+  "folder": "M82A3",
+  "blueprint": "Weapons/M82A3/M82A3",
+  "meshes": [
+   "weapons/m82a3/m82a3_1p_mesh",
+   "weapons/m82a3/m82a3_3p_mesh"
+  ],
+  "existingCamoIds": [],
+  "mvdb": "weapon_shaderstateassets/m82a3_1p_mesh_m82a3_3p_mesh_win32/meshvariationdb_win32",
+  "behind": "tacticalslots/m82a3bundle",
+  "copies": [
+   {
+    "mesh": "weapons/m82a3/m82ts_3p_Mesh",
+    "of": "weapons/m82a3/m82a3_3p_mesh",
+    "partition": "6b4e1801-000e-4d18-8018-000000000020"
+   }
+  ]
  }
 ]

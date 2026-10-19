@@ -15,6 +15,18 @@ public sealed class PackageWeapon
 {
     [JsonPropertyName("folder")] public string Folder { get; set; } = "";
     [JsonPropertyName("variation")] public string Variation { get; set; } = "";
+
+    /// <summary>
+    /// For a weapon another mod brings in (Catalog.WeaponEntry.Behind): the package's bundle that carries its entries
+    /// (CamoBaker.WeaponBundleName), and that mod's bundle it goes right behind. Null for every weapon of the game's maps (not written).
+    /// </summary>
+    [JsonPropertyName("bundle")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Bundle { get; set; }
+
+    [JsonPropertyName("behind")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Behind { get; set; }
 }
 
 /// <summary>
@@ -829,6 +841,9 @@ public static class FrameworkMod
         s_Text.AppendLine("--               like pattern, it means <stem>/packncv must be loaded BEFORE the weapons' materials bind");
         s_Text.AppendLine("--   thumbnail   the UI texture of the row's picture, or nil");
         s_Text.AppendLine("--   weapons     catalogue folders the camo is offered on");
+        s_Text.AppendLine("--   behind      the weapons of them another mod brings in (TacticalSlots' M82A3): { weapon = the folder, bundle = the");
+        s_Text.AppendLine("--               package bundle that carries its entries, after = that mod's bundle } -- the loader puts its bundle");
+        s_Text.AppendLine("--               right behind that one, and offers the weapon only on a level where it came in; absent = none");
         s_Text.AppendLine("--   accessories the accessories the camo repaints: per accessory, the host weapon's folder, the unlock's");
         s_Text.AppendLine("--               short name and { mesh = the game's mesh, clone = the clone the package ships for it }.");
         s_Text.AppendLine("--               The loader points the weapon's socket objects at those clones (the engine builds a socket");
@@ -868,6 +883,12 @@ public static class FrameworkMod
             s_Text.AppendLine($"\t\tthumbnail = {(s_Package.Thumbnail != null ? LuaQuote(s_Package.Thumbnail) : "nil")},");
             s_Text.AppendLine("\t\tweapons = { " +
                               string.Join(", ", s_Package.Weapons.Select(p_W => LuaQuote(p_W.Folder))) + " },");
+
+            // Only when it has any: an index of weapons of the game's maps reads the same as before.
+            var s_Behind = s_Package.Weapons.Where(p_W => !string.IsNullOrEmpty(p_W.Bundle) && !string.IsNullOrEmpty(p_W.Behind)).ToList();
+            if (s_Behind.Count > 0)
+                s_Text.AppendLine("\t\tbehind = { " + string.Join(", ", s_Behind.Select(p_W =>
+                    $"{{ weapon = {LuaQuote(p_W.Folder)}, bundle = {LuaQuote(p_W.Bundle!)}, after = {LuaQuote(p_W.Behind!.ToLowerInvariant())} }}")) + " },");
 
             // Only written when the package has accessories: an empty table would say the same as none, and
             // the index is a file people read.

@@ -23,11 +23,42 @@ internal static class CacheSetup
 {
     /// <summary>
     /// One step: what it is called on screen, the command line it runs, and what its files look like in a cache that holds them (null when
-    /// files cannot tell — a step that rewrites what an earlier one made).
+    /// files cannot tell — a step that rewrites what an earlier one made). <paramref name="Current"/>: whether a cache it was done in still
+    /// holds everything the studio's catalogue asks of it (null = always) — a newer studio's catalogue can list more than the one that
+    /// prepared the cache, and the step is then to do again (its errand only does what is missing).
     /// </summary>
-    internal sealed record Step(string Key, string Title, string Detail, string[] Arguments, Func<string, bool>? Holds);
+    internal sealed record Step(string Key, string Title, string Detail, string[] Arguments, Func<string, bool>? Holds,
+        Func<string, bool>? Current = null);
 
     private static bool HasFile(string p_Cache, string p_Name) => File.Exists(Path.Combine(p_Cache, p_Name));
+
+    /// <summary>The weapons of the catalogue, by folder — written into a step's mark, the catalogue it was done for.</summary>
+    private static string CatalogStamp() => string.Join(",", Catalog.WeaponCatalog.Load().Weapons.Select(p_W => p_W.Folder));
+
+    /// <summary>
+    /// Whether the weapons' step covers the catalogue: it was done for this very catalogue (its mark says so — a weapon that could not be
+    /// read then is not asked for again on every start), or the cache holds every weapon anyway (a cache built by hand).
+    /// </summary>
+    private static bool WeaponsCurrent(string p_Cache) =>
+        File.Exists(Path.Combine(p_Cache, "setup", "weapons.done")) &&
+        File.ReadAllLines(Path.Combine(p_Cache, "setup", "weapons.done")).Skip(1).FirstOrDefault() == CatalogStamp() ||
+        HoldsEveryWeapon(p_Cache);
+
+    /// <summary>
+    /// Whether the cache holds every weapon of the catalogue: each body mesh dumped, and each weapon whose entries are in a database of
+    /// its own (Catalog.WeaponEntry.Mvdb — the M82A3 another mod brings in, new in 1.0.1) scanned there.
+    /// </summary>
+    private static bool HoldsEveryWeapon(string p_Cache)
+    {
+        var s_Weapons = Catalog.WeaponCatalog.Load().Weapons;
+        var s_Asked = Path.Combine(p_Cache, "material_scan_databases.txt");
+        var s_Scanned = File.Exists(s_Asked)
+            ? File.ReadAllLines(s_Asked).Where(p_L => p_L.Length > 0).ToHashSet(StringComparer.OrdinalIgnoreCase)
+            : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        return s_Weapons.SelectMany(p_W => p_W.BodyMeshes)
+                   .All(p_M => File.Exists(Path.Combine(p_Cache, "meshcache", GameCache.SanitizeName(p_M) + ".rsm"))) &&
+               s_Weapons.Where(p_W => !string.IsNullOrWhiteSpace(p_W.Mvdb)).All(p_W => s_Scanned.Contains(p_W.Mvdb!));
+    }
 
     private static bool HasGraphs(string p_Cache, Func<string, bool> p_Which) =>
         Directory.Exists(Path.Combine(p_Cache, "camographs")) &&
@@ -38,7 +69,7 @@ internal static class CacheSetup
     {
         new Step("weapons", "Weapons",
             "Every weapon's models, the materials they wear, their textures and shaders, and where the first-person eye sits.",
-            new[] { "--cache" }, p_C => HasFile(p_C, "material_scan.txt") && HasFile(p_C, "cache_meshes.log")),
+            new[] { "--cache" }, p_C => HasFile(p_C, "material_scan.txt") && HasFile(p_C, "cache_meshes.log"), WeaponsCurrent),
         new Step("attachments", "Attachments",
             "The sights, grips, lasers and suppressors, their textures and shaders (reads what the weapons' step found).",
             new[] { "--cacheaccessories" }, p_C => HasFile(p_C, "cache_accessories.log")),
@@ -70,8 +101,9 @@ internal static class CacheSetup
     private static bool HandBuilt(string p_Cache) =>
         !Directory.Exists(Path.Combine(p_Cache, "setup")) && Steps.All(p_S => p_S.Holds == null || p_S.Holds(p_Cache));
 
-    /// <summary>Whether a step is done in this cache: it left its mark, or the cache was built by hand.</summary>
-    public static bool IsDone(string p_Cache, Step p_Step) => File.Exists(MarkOf(p_Cache, p_Step)) || HandBuilt(p_Cache);
+    /// <summary>Whether a step is done in this cache: it left its mark, or the cache was built by hand — and it covers the catalogue.</summary>
+    public static bool IsDone(string p_Cache, Step p_Step) =>
+        (File.Exists(MarkOf(p_Cache, p_Step)) || HandBuilt(p_Cache)) && p_Step.Current?.Invoke(p_Cache) != false;
 
     /// <summary>Whether every step is done in this cache.</summary>
     public static bool IsComplete(string p_Cache) => Steps.All(p_S => IsDone(p_Cache, p_S));
@@ -79,7 +111,8 @@ internal static class CacheSetup
     private static void Mark(string p_Cache, Step p_Step)
     {
         Directory.CreateDirectory(Path.Combine(p_Cache, "setup"));
-        File.WriteAllText(MarkOf(p_Cache, p_Step), DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
+        // (the date, then the catalogue it was done for: see WeaponsCurrent)
+        File.WriteAllText(MarkOf(p_Cache, p_Step), DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + Environment.NewLine + CatalogStamp());
     }
 
     /// <summary>

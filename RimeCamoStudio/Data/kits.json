@@ -1,5 +1,5 @@
 {
- "measured": "2026-09-11 with Rime: gameplay/kits/<ru|us><kit> (VeniceSoldierCustomizationAsset) -> WeaponTable -> the ID_M_SOLDIER_PRIMARY part -> SelectableUnlocks, in the order the customize screen's arrows cycle. RU and US kits merged (faction rifles differ only in unlock name); the Aftermath (_xp4) kits carry the same lists.",
+ "measured": "2026-09-11 with Rime: gameplay/kits/<ru|us><kit> (VeniceSoldierCustomizationAsset) -> WeaponTable -> the ID_M_SOLDIER_PRIMARY part -> SelectableUnlocks, in the order the customize screen's arrows cycle. RU and US kits merged (faction rifles differ only in unlock name); the Aftermath (_xp4) kits carry the same lists. Added by hand 2026-10-19: the M82A3, which the TacticalSlots mod puts at the end of every recon list (on a server without it, it is not found and nothing changes).",
  "exclusive": {
   "assault": [
    "Weapons/AK74M/U_AK74M",
@@ -61,7 +61,8 @@
    "Weapons/XP2_HK417/U_HK417",
    "Weapons/XP2_JNG90/U_JNG90",
    "Weapons/MK11/U_MK11",
-   "Weapons/SVD/U_SVD_US"
+   "Weapons/SVD/U_SVD_US",
+   "Weapons/M82A3/U_M82A3"
   ]
  },
  "allKit": [

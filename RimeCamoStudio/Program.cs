@@ -431,6 +431,16 @@ public static partial class Program
                 return RimeShaderEditor.MainWindow.PretranslateCamo(
                     p_Args[2].Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries), p_Args[1]);
 
+            // pictures of the real window for the README (Program.ReadmeShot)
+            case "--readmeshot":
+                if (p_Args.Length < 3)
+                {
+                    Console.Error.WriteLine("Usage: --readmeshot <file.camo.json> <out-dir> [weapon folder]  (RSE_SETTINGS = a copy of a settings file)");
+                    return 2;
+                }
+
+                return ReadmeShot(p_Args[1], p_Args[2], p_Args.Length > 3 ? p_Args[3] : "M416");
+
             case "--cachecameras":
             {
                 // the first-person eye of every catalogue weapon (or the one named by --only) that the cache lacks: part of --cache, and
@@ -1679,10 +1689,11 @@ public static partial class Program
             case "--defaultemblemtest":
                 if (p_Args.Length < 2)
                 {
-                    Console.Error.WriteLine("Usage: --defaultemblemtest <out-dir> --mod <framework> --weapons a,b,c [--name <camo>] [--default] [--real]  (each " +
+                    Console.Error.WriteLine("Usage: --defaultemblemtest <out-dir> --mod <framework> --weapons a,b,c [--name <camo>] [--default] " +
+                                            "[--set \"Folder:Name=value;Name=value|Folder:…\"] [--real]  (each " +
                                             "weapon AS SHIPPED with the emblem slot, the user's way: picked, 'as shipped' in the camo picker, sticker " +
-                                            "mode — the slot is always in it — then Bake with those weapons ticked; a scratch copy of the framework " +
-                                            "unless --real, which mounts the game and writes into it)");
+                                            "mode — the slot is always in it — then Bake with those weapons ticked; --set: numbers typed on that weapon's " +
+                                            "own nodes' boxes; a scratch copy of the framework unless --real, which mounts the game and writes into it)");
                     return 2;
                 }
 
@@ -1693,9 +1704,24 @@ public static partial class Program
                     return s_At >= 0 && s_At + 1 < p_Args.Length ? p_Args[s_At + 1] : null;
                 }
 
+                // "M82A3:CamoTiling=0" — the numbers the user types on one weapon's own document (its preset's boxes), weapon by weapon
+                var s_WeaponValues = new Dictionary<string, List<(string Name, string Value)>>(StringComparer.OrdinalIgnoreCase);
+                foreach (var s_Group in (Option("--set") ?? "").Split('|', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                {
+                    var s_Colon = s_Group.IndexOf(':');
+                    if (s_Colon <= 0)
+                        continue;
+                    s_WeaponValues[s_Group[..s_Colon].Trim()] = s_Group[(s_Colon + 1)..]
+                        .Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                        .Select(p_P => p_P.Split('=', 2))
+                        .Where(p_P => p_P.Length == 2)
+                        .Select(p_P => (p_P[0].Trim(), p_P[1].Trim()))
+                        .ToList();
+                }
+
                 return DefaultEmblemTest(p_Args[1], Option("--mod"), p_Args.Contains("--real"), Option("--name") ?? "Emblem Default",
                     (Option("--weapons") ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
-                    p_Args.Contains("--default"));
+                    p_Args.Contains("--default"), p_WeaponValues: s_WeaponValues);
             }
 
             // ⭐ a camo of a picture, made the user's way without the window on screen (the request: a gold camo, tried on the L85A2 first,
@@ -12523,7 +12549,8 @@ public static partial class Program
     /// Output of the bake; a scratch copy of the framework unless <paramref name="p_Real"/>.
     /// </summary>
     private static int DefaultEmblemTest(string p_OutputDir, string? p_Mod, bool p_Real, string p_Name, IReadOnlyList<string> p_Folders,
-        bool p_Default = false, string? p_Native = null, IReadOnlyList<string>? p_Walk = null)
+        bool p_Default = false, string? p_Native = null, IReadOnlyList<string>? p_Walk = null,
+        IReadOnlyDictionary<string, List<(string Name, string Value)>>? p_WeaponValues = null)
     {
         _ = new Application();
         Directory.CreateDirectory(p_OutputDir);
@@ -12606,6 +12633,28 @@ public static partial class Program
             Check(RimeShaderEditor.Graph.EmblemSlot.IsOn(s_Document), s_SlotLine);
             foreach (var s_Line in s_Snapshot.Output.Split('\n').Where(p_L => p_L.Contains("emblem slot", StringComparison.Ordinal)).TakeLast(2))
                 Console.WriteLine("      " + s_Line.TrimEnd());
+
+            // (--set: the numbers typed on THIS weapon's own document, each on its node's box and committed as leaving the box does —
+            // --patterncamo's way; the M82A3's "no camo" is its own preset with the slot and CamoTiling 0, 2026-10-19)
+            foreach (var (s_Name, s_Value) in p_WeaponValues?.GetValueOrDefault(s_Folder) ?? new List<(string Name, string Value)>())
+            {
+                var s_Node = s_Editor.DocumentGraph.Nodes.FirstOrDefault(p_N => p_N.Kind == "ExternalConstant" &&
+                    (p_N.GetParam("Name") ?? "").Equals("external_" + s_Name, StringComparison.OrdinalIgnoreCase));
+                if (s_Node == null)
+                {
+                    Check(false, $"{s_Folder}: '{s_Name}' is a constant of this weapon's preset ('{s_Editor.ActiveTarget.Split('/')[^1]}')");
+                    continue;
+                }
+
+                var s_Before = s_Node.Params.GetValueOrDefault("PreviewValue");
+                s_Editor.SetExternalPreviewValue(s_Node, s_Value);
+                var s_Stored = s_Node.Params.GetValueOrDefault("PreviewValue");
+                s_Editor.CommitExternalPreviewValue(s_Node, s_Before, s_Stored);
+                Settle();
+                var s_Runs = s_Editor.CamoSnapshot().Values.GetValueOrDefault(s_Name);
+                Check(s_Stored != null && s_Runs == s_Stored, $"{s_Folder}: {s_Name} typed '{s_Value}' (was '{s_Before ?? "(none)"}') -> stored " +
+                                                              $"'{s_Stored ?? "(none)"}', the preview runs '{s_Runs ?? "(none)"}'");
+            }
         }
 
         // --- Bake, those weapons ticked --------------------------------------------------------------------------------
@@ -17917,6 +17966,9 @@ public static partial class Program
         // above asks only for the WeaponPreset ones, and a section with none of its own draws with nothing in its slots
         s_Bindings = Cache.GameCache.AppendSectionBindings(WeaponCatalog.Load().Weapons.SelectMany(p_W => p_W.BodyMeshes),
             s_Game, s_Repl, Console.WriteLine);
+
+        // …and the weapons whose entries are in a database of their own (a weapon another mod brings in: TacticalSlots' M82A3)
+        s_Bindings = Cache.GameCache.AppendDatabaseBindings(WeaponCatalog.Load(), s_Game, s_Repl, Console.WriteLine);
         Console.WriteLine($"SCAN: {s_Bindings.Count} material binding(s), " +
                           $"{Cache.MaterialScan.TexturesOf(s_Bindings).Count} distinct texture(s).");
 

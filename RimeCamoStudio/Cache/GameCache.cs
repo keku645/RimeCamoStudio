@@ -455,6 +455,70 @@ public static class GameCache
     }
 
     /// <summary>
+    /// The bindings of the weapons whose entries are not in <see cref="WeaponMvdb"/> (Catalog.WeaponEntry.Mvdb: a weapon of the campaign
+    /// another mod brings into the multiplayer maps — TacticalSlots' M82A3, whose entries are only in its own database; measured
+    /// 2026-10-19: its two bodies, WeaponPresetShadowFP + WeaponPreset3P + bullets_base, m82a3_d / m82a3_s / desertcamo_d bound). The same
+    /// questions the two scans above ask — WeaponPreset, then every other shader its bodies wear — asked of ITS database, in one mount,
+    /// the lines APPENDED to the same scan file. The databases asked are recorded beside it, so one is not asked again on every errand.
+    /// Returns the scan as it stands after.
+    /// </summary>
+    public static List<MaterialBinding> AppendDatabaseBindings(Catalog.WeaponCatalog p_Weapons, string p_GamePath, string p_Repl,
+        Action<string>? p_Log = null)
+    {
+        var s_ScanPath = Path.Combine(Settings.CacheFolder, "material_scan.txt");
+        var s_AskedPath = Path.Combine(Settings.CacheFolder, "material_scan_databases.txt");
+        var s_Bindings = File.Exists(s_ScanPath) ? MaterialScan.ParseFile(s_ScanPath) : new List<MaterialBinding>();
+        var s_Asked = File.Exists(s_AskedPath)
+            ? File.ReadAllLines(s_AskedPath).Where(p_L => p_L.Length > 0).ToHashSet(StringComparer.OrdinalIgnoreCase)
+            : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        var s_Wanted = p_Weapons.Weapons.Where(p_W => !string.IsNullOrWhiteSpace(p_W.Mvdb) && !s_Asked.Contains(p_W.Mvdb!)).ToList();
+        if (s_Wanted.Count == 0)
+        {
+            p_Log?.Invoke("Every weapon database of its own is in the material scan.");
+            return s_Bindings;
+        }
+
+        var s_Script = new StringBuilder();
+        s_Script.AppendLine($"mount_game \"{p_GamePath}\" Frostbite2_0 true");
+        s_Script.AppendLine("select_game 1");
+        foreach (var s_Weapon in s_Wanted)
+        {
+            var s_Shaders = new[] { "WeaponPreset" }
+                .Concat(s_Weapon.BodyMeshes.SelectMany(SectionShadersOf)
+                    .Select(p_S => p_S.Replace('\\', '/'))
+                    .Select(p_S => p_S[(p_S.LastIndexOf('/') + 1)..])
+                    .Where(p_S => p_S.Length > 0 && !p_S.StartsWith("weaponpreset", StringComparison.OrdinalIgnoreCase)))
+                .Distinct(StringComparer.OrdinalIgnoreCase);
+            foreach (var s_Shader in s_Shaders)
+                s_Script.AppendLine($"dump_shader_material_textures {s_Weapon.Mvdb} {s_Shader} weapons/");
+        }
+
+        s_Script.AppendLine("exit");
+        var s_ScriptPath = Path.Combine(Settings.CacheFolder, "scan_weapon_databases.rime");
+        File.WriteAllText(s_ScriptPath, s_Script.ToString());
+
+        p_Log?.Invoke($"Scanning the materials of {s_Wanted.Count} weapon(s) with a database of their own " +
+                      $"({string.Join(", ", s_Wanted.Select(p_W => p_W.Folder))}) — this mounts the game.");
+        var s_Output = Run(p_Repl, s_ScriptPath);
+        var s_Lines = s_Output.Split('\n').Select(p_L => p_L.TrimEnd('\r')).Where(p_L => p_L.StartsWith("SHMAT", StringComparison.Ordinal)).ToList();
+        File.AppendAllText(s_ScanPath, $"{Environment.NewLine}# weapons with a database of their own, {DateTime.Now:yyyy-MM-dd HH:mm:ss}{Environment.NewLine}" +
+                                       string.Join(Environment.NewLine, s_Lines) + Environment.NewLine);
+
+        // (recorded only when it answered: a database the mount could not read is asked again next time)
+        var s_Answered = s_Wanted.Select(p_W => p_W.Mvdb!).Distinct(StringComparer.OrdinalIgnoreCase)
+            .Where(p_D => s_Lines.Any(p_L => p_L.StartsWith("SHMATTEX-DONE:", StringComparison.Ordinal) &&
+                                             p_L.Contains(p_D, StringComparison.OrdinalIgnoreCase) && !p_L.Contains("databases=0", StringComparison.Ordinal)))
+            .ToList();
+        File.AppendAllLines(s_AskedPath, s_Answered);
+
+        var s_After = MaterialScan.ParseFile(s_ScanPath);
+        p_Log?.Invoke($"Weapon database scan: {s_After.Count - s_Bindings.Count} more material binding(s) from {s_Answered.Count} database(s)" +
+                      (s_Answered.Count < s_Wanted.Select(p_W => p_W.Mvdb).Distinct(StringComparer.OrdinalIgnoreCase).Count() ? " ⚠ some database did not answer — read the scan." : "."));
+        return s_After;
+    }
+
+    /// <summary>
     /// The database the scan reads and a bake patches. One per map, and the gamemode one rather than the
     /// level's own: that is where the weapon entries live, and it is what the working mod already uses.
     /// </summary>

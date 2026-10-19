@@ -2694,6 +2694,10 @@ public sealed class CamoSession
                 // primary does — the look "crossbow test" showed right in game (run 368).
                 NoCamoRow = Catalog.WeaponCatalog.HasNoCamoRow(s_Weapon.Folder) &&
                             Cache.GameCache.SectionShadersOf(s_Preview).Any(p_S => p_S.EndsWith("weaponpresetfp", StringComparison.OrdinalIgnoreCase)),
+                // a weapon another mod brings in (TacticalSlots' M82A3): where its entries are, the bundle they go behind, its meshes' copies
+                Mvdb = s_Weapon.Mvdb,
+                Behind = s_Weapon.Behind,
+                Copies = s_Weapon.Copies.Where(p_C => s_Meshes.Contains(p_C.Of, StringComparer.OrdinalIgnoreCase)).ToList(),
             });
         }
 

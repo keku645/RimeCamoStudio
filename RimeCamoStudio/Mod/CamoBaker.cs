@@ -124,6 +124,18 @@ public sealed class BakeWeapon
     /// (SidearmCamos.lua).
     /// </summary>
     public bool NoCamoRow { get; init; }
+
+    /// <summary>The database its entries are copied from when it is not the bake's (Catalog.WeaponEntry.Mvdb), or null.</summary>
+    public string? Mvdb { get; init; }
+
+    /// <summary>
+    /// The bundle another mod brings it in with (Catalog.WeaponEntry.Behind), or null: its entries then ride a bundle of the package's
+    /// own (<see cref="CamoBaker.WeaponBundleName"/>), which the framework loads right behind that one.
+    /// </summary>
+    public string? Behind { get; init; }
+
+    /// <summary>The copies of its body meshes that mod ships (Catalog.WeaponEntry.Copies): each gets its source's entry, repointed.</summary>
+    public List<Catalog.MeshCopy> Copies { get; init; } = new();
 }
 
 /// <summary>Everything a package is built from, and nothing the window holds.</summary>
@@ -2276,6 +2288,11 @@ public static partial class CamoBaker
         var s_Entries = new List<(string Weapon, string Mesh, string Db, uint Hash)>();
         var s_Variations = new List<(string Weapon, string Name, uint Hash, string Json)>();
         var s_Referenced = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
+        // (the copies of a body mesh another mod ships: each written beside the entry of the mesh it was made from, s_Entries[Entry])
+        var s_CopyEntries = new List<(int Entry, Catalog.MeshCopy Copy, string Db, int At)>();
+        // (the textures of a weapon another mod brings in: referenced in ITS bundle, not in packv — a server without that mod loads none)
+        var s_BehindTextures = new Dictionary<string, SortedSet<string>>(StringComparer.OrdinalIgnoreCase);
+        string? BehindOf(string p_Folder) => p_Plan.Weapons.FirstOrDefault(p_W => p_W.Folder == p_Folder)?.Behind;
 
         // ⛔ A PIECE-ONLY PACKAGE BUILDS NO BODY VARIATION AT ALL. Not an empty one, not one nobody points
         // at: none. What it ships is the attachment's clones below, and the weapons are only here to say whose
@@ -2321,13 +2338,24 @@ public static partial class CamoBaker
                 GuidFor(s_Index, 4), s_Weapon, p_Plan.ValuesOnly, s_Json, s_OwnClone, s_Weapon.OwnShader ? s_AugFpClone : null, s_Extras);
             s_Variations.Add((s_Weapon.Folder, s_Name, s_Hash, s_Path));
 
-            foreach (var s_Texture in s_Weapon.Textures)
-                s_Referenced.Add(s_Texture);
+            if (s_Weapon.Behind == null)
+                foreach (var s_Texture in s_Weapon.Textures)
+                    s_Referenced.Add(s_Texture);
+            else
+                s_BehindTextures[s_Weapon.Folder] = new SortedSet<string>(s_Weapon.Textures, StringComparer.OrdinalIgnoreCase);
 
             for (var m = 0; m < s_Weapon.Meshes.Count; m++)
                 s_Entries.Add((s_Weapon.Folder, s_Weapon.Meshes[m],
                     $"MV_{p_Plan.Key}_{KeyOf(s_Weapon.Folder)}_{(s_Weapon.Meshes[m].Contains("_3p_", StringComparison.OrdinalIgnoreCase) ? "3P" : "1P")}{(m > 1 ? m.ToString() : "")}",
                     s_Hash));
+
+            // its meshes' copies another mod ships (Catalog.WeaponEntry.Copies), each beside the entry of the mesh it was made from
+            for (var c = 0; c < s_Weapon.Copies.Count; c++)
+            {
+                var s_Of = s_Entries.FindIndex(p_E => p_E.Weapon == s_Weapon.Folder && p_E.Mesh.Equals(s_Weapon.Copies[c].Of, StringComparison.OrdinalIgnoreCase));
+                if (s_Of >= 0)
+                    s_CopyEntries.Add((s_Of, s_Weapon.Copies[c], $"{s_Entries[s_Of].Db}_COPY{c}", c));
+            }
         }
 
         // ⭐ the projected slot's frames of every weapon (EmblemSlot.FramesOf: 12 float4 each), for the Lua that writes them into each
@@ -2592,7 +2620,12 @@ public static partial class CamoBaker
 
         // the entries that bind any texture (the camo's, a sticker layer, a picture): what a values-only package's audit expects bound
         var s_BoundEntries = 0;
+        // (a weapon another mod brings in writes its entries in a bundle of its own, after this one — see "behind" below)
         for (var e = 0; e < s_Entries.Count; e++)
+            if (BehindOf(s_Entries[e].Weapon) == null)
+                WriteWeaponEntry(e);
+
+        void WriteWeaponEntry(int e)
         {
             var (s_Weapon, s_Mesh, s_Db, s_Hash) = s_Entries[e];
             var s_Index = p_Plan.Weapons.FindIndex(p_W => p_W.Folder == s_Weapon) + 1;
@@ -2688,9 +2721,24 @@ public static partial class CamoBaker
             // never ingested). SetTextureParams binds the camo (on those same materials only) whether the
             // base had a Camo slot or not, and the trailing 1 makes the command reference every texture the
             // copies bind — the scan's list is a head start, this is the guarantee.
-            s_Script.AppendLine($"mvdb_add_entry {p_Context.MvdbSource} {s_Db} 1 {s_Mesh} all \"\" \"\" \"\" \"\" " +
+            // (a weapon whose entries are in a database of its own copies them from there: Catalog.WeaponEntry.Mvdb)
+            var s_Source = p_Plan.Weapons[s_Index - 1].Mvdb ?? p_Context.MvdbSource;
+            s_Script.AppendLine($"mvdb_add_entry {s_Source} {s_Db} 1 {s_Mesh} all \"\" \"\" \"\" \"\" " +
                                 $"{GuidFor(s_Index, 0x10 + s_MeshIndex * 2)} {GuidFor(s_Index, 0x11 + s_MeshIndex * 2)} \"\" " +
                                 $"{s_Hash} \"{s_Refs}\" \"\" \"\" \"\" \"\" \"{s_Bindings}\" 1");
+
+            // ⭐ the copies of this mesh another mod ships (TacticalSlots' third-person M82A3, the barrel moved: the same materials and
+            // unwrap): the same entry, its Mesh and Materials repointed from this mesh's partition ('auto') to the copy's — the way that
+            // mod made its own entry for it. Same variation hash, same instances, same bindings.
+            foreach (var (s_Copy, s_CopyDb, s_CopyAt) in s_CopyEntries.Where(p_C => p_C.Entry == e).Select(p_C => (p_C.Copy, p_C.Db, p_C.At)))
+            {
+                s_Script.AppendLine($"mvdb_add_entry {s_Source} {s_CopyDb} 1 {s_Mesh} all auto {s_Copy.Partition} \"\" \"\" " +
+                                    $"{GuidFor(s_Index, 0x30 + s_CopyAt * 2)} {GuidFor(s_Index, 0x31 + s_CopyAt * 2)} \"\" " +
+                                    $"{s_Hash} \"{s_Refs}\" \"\" \"\" \"\" \"\" \"{s_Bindings}\" 1");
+                if (s_Bindings.Length > 0)
+                    s_BoundEntries++;
+                s_Log($"  {s_Weapon} {s_Copy.Mesh.Split('/')[^1]}: the entry of {s_Mesh.Split('/')[^1]}, repointed at the copy's partition {s_Copy.Partition}.");
+            }
         }
 
         // --- the accessories' clones and their (clone, 0) entries ---------------------------------------
@@ -2788,6 +2836,27 @@ public static partial class CamoBaker
         s_Script.AppendLine("resolve_resource_dependencies 1");
         s_Script.AppendLine("resolve_missing_chunks 1"); // references only: nothing the catalog cannot point at is copied in
         s_Script.AppendLine("build");
+
+        // ⭐ A WEAPON ANOTHER MOD BRINGS IN (TacticalSlots' M82A3, 2026-10-19): its entries point at meshes only that mod's bundle loads
+        // — in packv (behind the level's own bundle, on every server) they would point at nothing where the mod is not, and before its
+        // bundle where it is (the null-mesh registration crash). So in a bundle of their own, with the weapon's texture references, that
+        // the framework puts right behind that mod's bundle (Catalog.WeaponEntry.Behind), as a vehicle's goes behind its level bundles.
+        // Its variation stays in packv: it points at no mesh.
+        foreach (var s_Weapon in p_Plan.Weapons.Where(p_W => p_W.Behind != null && s_Entries.Any(p_E => p_E.Weapon == p_W.Folder)))
+        {
+            s_Script.AppendLine($"build_bundle win32/{s_Stem}/{WeaponBundleName(s_Weapon.Folder)}");
+            foreach (var s_Texture in s_BehindTextures.GetValueOrDefault(s_Weapon.Folder) ?? new SortedSet<string>())
+                s_Script.AppendLine($"add_existing_partition \"{s_Texture}\" 1");
+            for (var e = 0; e < s_Entries.Count; e++)
+                if (s_Entries[e].Weapon == s_Weapon.Folder)
+                    WriteWeaponEntry(e);
+            s_Script.AppendLine("resolve_resource_dependencies 1");
+            s_Script.AppendLine("resolve_missing_chunks 1");
+            s_Script.AppendLine("build");
+            s_Log($"  {s_Weapon.Folder}: brought in by another mod — its {s_Entries.Count(p_E => p_E.Weapon == s_Weapon.Folder) + s_CopyEntries.Count(p_C => s_Entries[p_C.Entry].Weapon == s_Weapon.Folder)} " +
+                  $"entr(ies), copied from {s_Weapon.Mvdb ?? p_Context.MvdbSource}, in the package's bundle '{WeaponBundleName(s_Weapon.Folder)}', " +
+                  $"loaded right behind '{s_Weapon.Behind}'.");
+        }
 
         // ⭐ Each vehicle in a bundle of its OWN, which the framework loads right behind the level bundles that carry the vehicle
         // (VehicleEntry.LevelBundles). Measured 2026-09-24 (run 147, the client dead at the Tornado): packv goes in behind the
@@ -3019,11 +3088,13 @@ public static partial class CamoBaker
         var s_PieceEntries = p_Plan.Vehicles.SelectMany((p_V, v) => p_V.Pieces.Select((_, p) => VehiclePieceEntryName(p_Plan.Key, v, p))).ToList();
         Audit(s_Result, s_Output, s_PackageDir, s_Variations.Select(p_V => (p_V.Name, p_V.Hash)).ToList(),
             s_Entries.Select(p_E => p_E.Db)
+                .Concat(s_CopyEntries.Select(p_C => p_C.Db))
                 .Concat(p_Plan.Vehicles.Select((p_V, v) => (p_V, v)).Where(p_X => s_ShipsBodyClone.Contains(p_X.p_V)).Select(p_X => VehicleEntryName(p_Plan.Key, p_X.v)))
                 .Concat(s_PieceEntries).ToList(),
-            s_Referenced, s_PatternDds != null ? s_PatternName : null,
+            new SortedSet<string>(s_Referenced.Concat(s_BehindTextures.Values.SelectMany(p_T => p_T)), StringComparer.OrdinalIgnoreCase),
+            s_PatternDds != null ? s_PatternName : null,
             s_HasThumb ? s_ThumbName : null,
-            s_Entries.Count + s_AccessoryClones.Count + p_Plan.Vehicles.Count(s_ShipsBodyClone.Contains) + s_PieceEntries.Count, p_Plan.ValuesOnly,
+            s_Entries.Count + s_CopyEntries.Count + s_AccessoryClones.Count + p_Plan.Vehicles.Count(s_ShipsBodyClone.Contains) + s_PieceEntries.Count, p_Plan.ValuesOnly,
             s_ShaderDb != null ? new[] { $"levels/{s_Stem}/shaderdb" }.Concat(s_ExtraShaderDbs.Select((_, d) => ExtraShaderDbName(s_Stem, d))).ToList() : null,
             s_StickerTextures.Select(p_T => p_T.Name).ToList(),
             // a values-only package binds a camo texture only where a weapon wears a copy of the package's that samples one and binds
@@ -3089,7 +3160,14 @@ public static partial class CamoBaker
             // is add a camo row for them, and that is what `Body` says.
             Body = p_Plan.PaintsBody,
             Weapons = p_Plan.PaintsBody
-                ? s_Variations.Select(p_V => new PackageWeapon { Folder = p_V.Weapon, Variation = p_V.Name }).ToList()
+                ? s_Variations.Select(p_V => new PackageWeapon
+                {
+                    Folder = p_V.Weapon,
+                    Variation = p_V.Name,
+                    // (a weapon another mod brings in: its entries' bundle and the one it goes behind)
+                    Bundle = BehindOf(p_V.Weapon) != null ? WeaponBundleName(p_V.Weapon) : null,
+                    Behind = BehindOf(p_V.Weapon),
+                }).ToList()
                 : p_Plan.Weapons.Select(p_W => new PackageWeapon { Folder = p_W.Folder, Variation = "" }).ToList(),
             // What the loader points the sockets at. The clone name is derived the same way as the line that
             // built it, so a shared mesh (the L85A2's sight rail, switched on by both the ACOG and the
@@ -4378,6 +4456,9 @@ public static partial class CamoBaker
 
     /// <summary>The bundle, in the package's pack superbundle, that carries the plan's v-th vehicle (loaded behind its level bundles).</summary>
     public static string VehicleBundleName(int p_Vehicle) => $"veh{p_Vehicle}";
+
+    /// <summary>The package's bundle of a weapon another mod brings in (BakeWeapon.Behind): its entries, behind that mod's bundle.</summary>
+    public static string WeaponBundleName(string p_Folder) => $"wpn_{p_Folder.ToLowerInvariant()}";
 
     /// <summary>The d-th further shader database of the package (the vehicle pieces' copies from a second source level, …), in the
     /// shaders bundle next to levels/{stem}/shaderdb.</summary>

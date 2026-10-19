@@ -81,6 +81,42 @@ public sealed class WeaponEntry
     /// <summary>Camos this weapon ALREADY offers. A hook of one of these must never be used here: the row
     /// would share its identifier with a vanilla one and one of the two would lie.</summary>
     [JsonPropertyName("existingCamoIds")] public List<ExistingCamo> ExistingCamos { get; set; } = new();
+
+    /// <summary>
+    /// The mesh variation database its entries live in, when the weapons' one (GameCache.WeaponMvdb, a multiplayer map's) has none:
+    /// a weapon of the campaign another mod brings into the multiplayer maps (TacticalSlots' M82A3 — its entries are only in its own
+    /// database, weapon_shaderstateassets/m82a3_1p_mesh_m82a3_3p_mesh_win32). The material scan reads its bindings there and a bake
+    /// copies its entries from there. Null: the weapons' one, as for every weapon of the game's maps.
+    /// </summary>
+    [JsonPropertyName("mvdb")] public string? Mvdb { get; set; }
+
+    /// <summary>
+    /// The bundle that other mod loads the weapon in with ("tacticalslots/m82a3bundle"), or null for a weapon of the game's maps. A
+    /// package's entries of such a weapon point at meshes only that bundle brings, so they ride a bundle of the package's OWN, which
+    /// the framework puts right behind that one (as a vehicle's goes behind its level bundles): on a server without that mod it is
+    /// never loaded and the weapon gets no row.
+    /// </summary>
+    [JsonPropertyName("behind")] public string? Behind { get; set; }
+
+    /// <summary>
+    /// Copies of its body meshes that mod ships under partitions of its own and puts on the weapon instead (TacticalSlots' third-person
+    /// mesh, the barrel moved: weapons/m82a3/m82ts_3p_Mesh). The engine keys an entry by the mesh's partition, so each copy gets the
+    /// entries of the mesh it was made from, repointed at its partition — the way that mod's own entry for it was made.
+    /// </summary>
+    [JsonPropertyName("copies")] public List<MeshCopy> Copies { get; set; } = new();
+}
+
+/// <summary>A copy of a weapon's body mesh another mod ships (see <see cref="WeaponEntry.Copies"/>).</summary>
+public sealed class MeshCopy
+{
+    /// <summary>The copy's name, as that mod names it ("weapons/m82a3/m82ts_3p_Mesh") — for the logs and the entry's name.</summary>
+    [JsonPropertyName("mesh")] public string Mesh { get; set; } = "";
+
+    /// <summary>The body mesh it was made from — one of <see cref="WeaponEntry.Meshes"/>; its entries are the copy's.</summary>
+    [JsonPropertyName("of")] public string Of { get; set; } = "";
+
+    /// <summary>The copy's partition guid, the one its entries are repointed at.</summary>
+    [JsonPropertyName("partition")] public string Partition { get; set; } = "";
 }
 
 /// <summary>A camo the weapon ships with, and the unlock that offers it.</summary>
